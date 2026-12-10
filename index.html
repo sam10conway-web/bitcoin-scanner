@@ -1,49 +1,36 @@
 <!DOCTYPE html>
-
 <html>
-
-<head>
-
-<meta name="viewport" content="width=device-width, initial-scale=1">
-
-<title>Bitcoin AI Scanner</title>
-
-<style>
-
-body{background:#0b1120;color:white;font-family:Arial;padding:20px}
-
-.card{background:#182235;padding:20px;border-radius:15px;margin:15px 0}
-
-h1{color:#f7931a}
-
-h2{font-size:32px}
-
-button{background:#f7931a;border:0;padding:15px;width:100%;border-radius:10px;font-size:18px}
-
-small{color:#aab8ca}
-
-</style>
-
-</head>
-
-<body>
-
-<h1>₿ Bitcoin Scanner</h1>
-
-<p id="status">Offline</p>
-
-<div class="card">
-
-Bitcoin price
-
-<h2 id="price">--</h2>
-
-</div>
-
-<div class="card">
-
-Market signal
-
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<body style="background:#0b1120;color:white;font:20px Arial;padding:20px">
+<h1 style="color:orange">Bitcoin Scanner</h1>
+<p id="status">Connecting...</p>
+<h1 id="price">--</h1>
 <h2 id="signal">WAIT</h2>
-
-<p id="reason">Waiting to start<
+<p id="info">Collecting data...</p>
+<script>
+let a=[];
+let w=new WebSocket("wss://ws.kraken.com/v2");
+w.onopen=()=>w.send(JSON.stringify({method:"subscribe",params:{channel:"trade",symbol:["BTC/USD"],snapshot:false}}));
+w.onmessage=e=>{
+let d=JSON.parse(e.data);
+if(d.channel!=="trade")return;
+for(let t of d.data)a.push(t);
+document.getElementById("status").textContent="LIVE";
+document.getElementById("price").textContent="$"+a[a.length-1].price;
+};
+w.onclose=()=>{document.getElementById("status").textContent="Disconnected - refresh page";document.getElementById("signal").textContent="WAIT";};
+setInterval(()=>{
+a=a.filter(t=>Date.parse(t.timestamp)>Date.now()-60000);
+if(w.readyState!==1||a.length<2||Date.now()-Date.parse(a[a.length-1].timestamp)>15000){document.getElementById("signal").textContent="WAIT";return;}
+let v=a.reduce((s,t)=>s+t.qty,0);
+let b=a.filter(t=>t.side==="buy").reduce((s,t)=>s+t.qty,0)/v*100;
+let m=(a[a.length-1].price/a[0].price-1)*100;
+let s=m>0.05&&b>60?"BULLISH":m< -0.05&&b<40?"BEARISH":"WAIT";
+document.getElementById("signal").textContent=s;
+document.getElementById("signal").style.color=s==="BULLISH"?"lime":s==="BEARISH"?"red":"white";
+document.getElementById("info").textContent="Buying pressure: "+b.toFixed(1)+"% | Momentum: "+m.toFixed(3)+"%";
+},1000);
+</script>
+<p>Experimental scanner - no real trades.</p>
+</body>
+</html>
