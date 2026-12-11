@@ -1,36 +1,205 @@
+
 <!DOCTYPE html>
-<html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<body style="background:#0b1120;color:white;font:20px Arial;padding:20px">
-<h1 style="color:orange">Bitcoin Scanner</h1>
+<title>Bitcoin Scanner V2</title>
+<style>
+body{background:#0b1120;color:white;font-family:Arial;padding:16px}
+h1{color:orange;font-size:28px}
+.card{background:#182235;padding:18px;border-radius:14px;margin:12px 0}
+small{color:#aab8ca}
+h2{font-size:30px;margin:10px 0}
+button{background:orange;border:0;padding:14px;width:100%;border-radius:10px;font-size:16px}
+</style>
+</head>
+<body>
+<h1>₿ Bitcoin Scanner V2</h1>
 <p id="status">Connecting...</p>
-<h1 id="price">--</h1>
+<div class="card">
+<small>Bitcoin price</small>
+<h2 id="price">--</h2>
+<small id="updated">Waiting for data</small>
+</div>
+<div class="card">
+<small>Experimental market signal</small>
 <h2 id="signal">WAIT</h2>
 <p id="info">Collecting data...</p>
+<p id="strength"></p>
+</div>
+<div class="card">
+<small>Virtual account equity</small>
+<h2 id="balance">£1000.00</h2>
+<p id="profit">Profit: £0.00</p>
+<p id="position">Position: None</p>
+<p id="stats">Trades: 0 | Wins: 0</p>
+</div>
+<div class="card">
+<h3>Trade history</h3>
+<div id="history">No trades yet</div>
+</div>
+<button onclick="reset()">Reset simulation</button>
+<p><small>Simulation only. No real money. Experimental signals. Keep this page open.</small></p>
 <script>
-let a=[];
-let w=new WebSocket("wss://ws.kraken.com/v2");
-w.onopen=()=>w.send(JSON.stringify({method:"subscribe",params:{channel:"trade",symbol:["BTC/USD"],snapshot:false}}));
-w.onmessage=e=>{
-let d=JSON.parse(e.data);
-if(d.channel!=="trade")return;
-for(let t of d.data)a.push(t);
-document.getElementById("status").textContent="LIVE";
-document.getElementById("price").textContent="$"+a[a.length-1].price;
+const el=id=>document.getElementById(id);
+const money=n=>"£"+n.toFixed(2);
+let trades=[],price=0,last=0;
+let cash=1000,qty=0,entry=0;
+let count=0,wins=0,logs=[];
+let fee=0.0025;
+let started=Date.now();
+let socket;
+
+try{
+let s=JSON.parse(localStorage.getItem("btcV2"));
+if(s){
+cash=s.cash;
+qty=s.qty;
+entry=s.entry;
+count=s.count;
+wins=s.wins;
+logs=s.logs;
+}
+}catch(e){}
+
+function save(){
+try{
+localStorage.setItem("btcV2",
+JSON.stringify({cash,qty,entry,count,wins,logs}));
+}catch(e){}
+}
+
+function connect(){
+el("status").textContent="Connecting...";
+trades=[];
+started=Date.now();
+socket=new WebSocket("wss://ws.kraken.com/v2");
+
+socket.onopen=()=>{
+socket.send(JSON.stringify({
+method:"subscribe",
+params:{
+channel:"trade",
+symbol:["BTC/GBP"],
+snapshot:false
+}
+}));
 };
-w.onclose=()=>{document.getElementById("status").textContent="Disconnected - refresh page";document.getElementById("signal").textContent="WAIT";};
-setInterval(()=>{
-a=a.filter(t=>Date.parse(t.timestamp)>Date.now()-60000);
-if(w.readyState!==1||a.length<2||Date.now()-Date.parse(a[a.length-1].timestamp)>15000){document.getElementById("signal").textContent="WAIT";return;}
-let v=a.reduce((s,t)=>s+t.qty,0);
-let b=a.filter(t=>t.side==="buy").reduce((s,t)=>s+t.qty,0)/v*100;
-let m=(a[a.length-1].price/a[0].price-1)*100;
-let s=m>0.05&&b>60?"BULLISH":m< -0.05&&b<40?"BEARISH":"WAIT";
-document.getElementById("signal").textContent=s;
-document.getElementById("signal").style.color=s==="BULLISH"?"lime":s==="BEARISH"?"red":"white";
-document.getElementById("info").textContent="Buying pressure: "+b.toFixed(1)+"% | Momentum: "+m.toFixed(3)+"%";
-},1000);
+
+socket.onmessage=e=>{
+let d=JSON.parse(e.data);
+if(d.success===false){
+el("status").textContent="Subscription error";
+return;
+}
+if(d.channel!=="trade")return;
+for(let t of d.data){
+if(t.price>0&&t.qty>0){
+trades.push(t);
+price=t.price;
+last=Date.parse(t.timestamp);
+}
+}
+trades.sort((a,b)=>Date.parse(a.timestamp)-Date.parse(b.timestamp));
+el("price").textContent=money(price);
+el("updated").textContent="Last trade: "+new Date(last).toLocaleTimeString();
+render();
+};
+
+socket.onclose=()=>{
+el("status").textContent="Disconnected";
+el("signal").textContent="WAIT";
+setTimeout(connect,5000);
+};
+socket.onerror=()=>socket.close();
+}
+
+function render(){
+let equity=cash+qty*price*(1-fee);
+el("balance").textContent=qty&&!price?"Waiting for price":money(equity);
+el("profit").textContent=qty&&!price?"Profit: --":"Profit: "+money(equity-1000);
+el("position").textContent=qty?"Position: BTC bought at "+money(entry):"Position: None";
+el("stats").textContent="Closed trades: "+count+" | Wins: "+wins;
+el("history").textContent=logs.length?logs.join("\n"):"No trades yet";
+el("history").style.whiteSpace="pre-line";
+}
+
+function log(message){
+logs.unshift(new Date().toLocaleTimeString()+" "+message);
+logs=logs.slice(0,30);
+}
+
+function scan(){
+let now=Date.now();
+trades=trades.filter(t=>Date.parse(t.timestamp)>now-60000);
+
+if(!socket||socket.readyState!==1||!price||now-last>30000){
+el("status").textContent="Waiting for fresh data";
+el("signal").textContent="WAIT";
+el("signal").style.color="orange";
+return;
+}
+
+el("status").textContent="LIVE • Kraken";
+
+if(now-started<60000||trades.length<10){
+el("info").textContent="Collecting market data...";
+return;
+}
+
+let volume=trades.reduce((s,t)=>s+t.qty,0);
+let buy=trades.filter(t=>t.side==="buy").reduce((s,t)=>s+t.qty,0);
+let pressure=100*buy/volume;
+let momentum=(trades[trades.length-1].price/trades[0].price-1)*100;
+
+let signal="WAIT";
+if(momentum>0.05&&pressure>60)signal="BUY";
+if(momentum< -0.05&&pressure<40)signal="SELL";
+
+el("signal").textContent=signal;
+el("signal").style.color=signal==="BUY"?"#22c55e":signal==="SELL"?"#ef4444":"orange";
+el("info").textContent="Buying pressure: "+pressure.toFixed(1)+"% | Momentum: "+momentum.toFixed(3)+"%";
+el("strength").textContent="Pressure imbalance: "+Math.abs(pressure-50).toFixed(1)+" points";
+
+if(qty===0&&signal==="BUY"&&cash>=100){
+qty=100*(1-fee)/price;
+cash-=100;
+entry=price;
+log("BUY "+money(price));
+save();
+}else if(qty>0){
+let proceeds=qty*price*(1-fee);
+let pnl=proceeds-100;
+if(signal==="SELL"||pnl<=-1||pnl>=2){
+cash+=proceeds;
+qty=0;
+entry=0;
+count++;
+if(pnl>0)wins++;
+log("SELL | P/L "+money(pnl));
+save();
+}
+}
+render();
+}
+
+function reset(){
+if(!confirm("Reset virtual account?"))return;
+cash=1000;
+qty=0;
+entry=0;
+count=0;
+wins=0;
+logs=[];
+save();
+render();
+}
+
+connect();
+render();
+setInterval(scan,10000);
 </script>
-<p>Experimental scanner - no real trades.</p>
 </body>
 </html>
+
